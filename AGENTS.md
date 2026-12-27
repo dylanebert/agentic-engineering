@@ -25,3 +25,5 @@ resolution. Browser screenshots are page appearance evidence, not a GPU scene
 test. Keep temporary browser drivers and screenshots under `/tmp`.
 
 Frozen records under `examples/**/evidence` are historical post content; retain them.
+
+Pre-land check: `bun run test && bun check && bun run typecheck && bun run build`.
