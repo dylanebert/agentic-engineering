@@ -97,3 +97,21 @@ test("the published page names its build and links no source map", async ({ page
   expect(scripts.size).toBeGreaterThan(1);
   for (const script of scripts) expect(await (await request.get(script)).text(), script).not.toContain("sourceMappingURL=");
 });
+
+test("the page reports as production only from its own domain", async ({ page, request }) => {
+  const html = await (await request.get(url)).text();
+  const inline = html.slice(html.indexOf("<!-- site-rum"), html.indexOf("<!-- /site-rum"));
+  for (const [host, env] of [["dylanebert.com", "prod"], ["www.dylanebert.com", "prod"], ["notdylanebert.com", "local"]]) {
+    await page.route("**/*", route => route.request().url() === `https://${host}/`
+      ? route.fulfill({ contentType: "text/html", body: `<body>${inline}` }) : route.abort());
+    await page.goto(`https://${host}/`);
+    expect(await page.evaluate(() => {
+      const rum = (window as unknown as { DD_RUM: { q: (() => void)[]; init?: (config: { env: string }) => void } }).DD_RUM;
+      let env = "";
+      rum.init = config => { env = config.env; };
+      for (const ready of rum.q) ready();
+      return env;
+    }), host).toBe(env);
+    await page.unroute("**/*");
+  }
+});
