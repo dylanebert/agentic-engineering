@@ -1,111 +1,45 @@
 import { expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { concepts, grammar, pageGround, type Concept } from "./vocabulary";
+import { concepts, roles } from "./vocabulary";
 
+const read = (path: string) => readFileSync(join(import.meta.dir, "..", path), "utf8");
+const markup = (source: string) => source.replace(/<(style|script)[\s\S]*?<\/\1>/g, "");
+const app = markup(read("App.svelte"));
+const prose = app.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").toLowerCase();
+const css = read("app.css");
+const token = (name: string) => css.match(new RegExp(`--${name}: (#[0-9a-f]{6});`))?.[1] ?? "";
+const named = (source: string) => new Set([...source.matchAll(/data-role="([^"{]+)"/g)].map((match) => match[1]));
 
-const repo = join(import.meta.dir, "../..");
-
-type Role = { token: string; hex: string; concept: string };
-type Grammar = {
-  primitiveFamily: string;
-  thickness: Record<string, string>;
-  colors: Record<string, Role>;
-  motion: Record<string, string>;
-};
-
-type Vocabulary = {
-  grammar: Grammar;
-  concepts: Record<string, Concept | Record<string, string>>;
-  ground: string;
-};
-
-function relativeLuminance(hex: string): number {
-  const channels = [1, 3, 5]
+function luminance(hex: string): number {
+  const [r, g, b] = [1, 3, 5]
     .map((offset) => Number.parseInt(hex.slice(offset, offset + 2), 16) / 255)
-    .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    .map((value) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-function contrast(a: string, b: string): number {
-  const [light, dark] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
-  return (light + 0.05) / (dark + 0.05);
-}
-
-function violations({ grammar, concepts, ground }: Vocabulary): string[] {
-  const failures: string[] = [];
-  const values = Object.values(concepts);
-
-  if (new Set(values.map((concept) => concept.primitive)).size !== 1 ||
-      values.some((concept) => concept.primitive !== grammar.primitiveFamily)) {
-    failures.push("primitive family: exactly one declared family is shared by every concept");
+test("every color role reads on the page at 4.5:1, as text and under text", () => {
+  for (const role of roles) {
+    const [light, dark] = [luminance(token("bg")), luminance(token(`role-${role}`))];
+    expect((light + 0.05) / (dark + 0.05), role).toBeGreaterThanOrEqual(4.5);
   }
-  if (Object.keys(grammar.thickness).length > 2 ||
-      values.some((concept) => !(concept.thickness in grammar.thickness))) {
-    failures.push("thickness: at most two declared roles and no concept-local role");
-  }
-  if (Object.keys(grammar.colors).length > 5) {
-    failures.push("color roles: at most five declared color roles");
-  }
-  const unnamed = Object.entries(grammar.colors).filter(([, role]) => (role.concept ?? "").trim() === "");
-  if (unnamed.length > 0) {
-    failures.push(`color concepts: every declared role names its concept (${unnamed.map(([name]) => name).join(", ")})`);
-  }
-  const dim = Object.entries(grammar.colors).filter(([, role]) => contrast(role.hex, ground) < 4.5);
-  if (dim.length > 0) {
-    failures.push(`color contrast: every role clears 4.5:1 against the page ground (${dim
-      .map(([name, role]) => `${name} ${contrast(role.hex, ground).toFixed(2)}`)
-      .join(", ")})`);
-  }
-  if (values.some((concept) => !(concept.color in grammar.colors))) {
-    failures.push("color: no concept-local color novelty");
-  }
-  if (Object.keys(grammar.motion).length > 2) failures.push("motion: at most two shared roles");
-  if (values.some((concept) => !(concept.motion in grammar.motion))) {
-    failures.push("motion: no concept-local motion novelty");
-  }
-  return failures;
-}
-
-type Binding = { prose: Set<string>; figures: Set<string> };
-
-function bindingViolations({ prose, figures }: Binding): string[] {
-  const missing = Object.keys(grammar.colors).filter((role) => !prose.has(role) || !figures.has(role));
-  return missing.length === 0
-    ? []
-    : [`binding: every role appears in both a prose span and a figure part (missing ${missing.join(", ")})`];
-}
-
-const markup = (source: string): string => source.replace(/<style[\s\S]*?<\/style>/g, "");
-
-function readBinding(): Binding {
-  const spans = (source: string): Set<string> =>
-    new Set(
-      [...markup(source).matchAll(/<span class="term" data-role="([^"]+)"/g)].map((m) => m[1]),
-    );
-  const parts = (source: string): Set<string> => {
-    const body = markup(source);
-    const roles = new Set([...body.matchAll(/data-role="([^"{]+)"/g)].map((m) => m[1]));
-    for (const match of body.matchAll(/concepts\.([a-zA-Z]+)/g)) {
-      const concept = concepts[match[1] as keyof typeof concepts];
-      if (concept) roles.add(concept.color);
-    }
-    return roles;
-  };
-  const prose = spans(readFileSync(join(repo, "src/App.svelte"), "utf8"));
-  const lib = join(repo, "src/lib");
-  const figures = new Set<string>();
-  for (const file of readdirSync(lib)) {
-    if (!file.endsWith(".svelte") || file === "Figure.svelte") continue;
-    for (const role of parts(readFileSync(join(lib, file), "utf8"))) figures.add(role);
-  }
-  return { prose, figures };
-}
-
-test("concepts share the declared shapes, thickness, motion and named high-contrast colors", () => {
-  expect(violations({ grammar, concepts, ground: pageGround })).toEqual([]);
+  expect(new Set(roles.map((role) => token(`role-${role}`))).size).toBe(roles.length);
 });
 
-test("every color role binds both prose and figure markup", () => {
-  expect(bindingViolations(readBinding())).toEqual([]);
+test("the prose and the figures use the same color roles, and no other", () => {
+  const figures = new Set([...named(markup(read("lib/Overture.svelte"))), ...Object.values(concepts).map(({ color }) => color)]);
+  expect([...named(app)].sort()).toEqual([...roles].sort());
+  expect([...figures].sort()).toEqual([...roles].sort());
+});
+
+test("a figure labels its parts with words the prose uses", () => {
+  const captions = [...read("lib/Overture.svelte").matchAll(/class:live=\{[^}]+\}>([^<]+)</g)].map((match) => match[1]);
+  expect(captions).toHaveLength(3);
+  for (const label of [...captions, ...Object.values(concepts).map(({ label }) => label)]) expect(prose).toContain(label);
+});
+
+test("each section can be linked to by its own id", () => {
+  const ids = [...app.matchAll(/<section\b([^>]*)>/g)].map(([, attributes]) => attributes.match(/\bid="([^"]+)"/)?.[1]);
+  expect(ids.every(Boolean)).toBe(true);
+  expect(new Set(ids).size).toBe(ids.length);
 });

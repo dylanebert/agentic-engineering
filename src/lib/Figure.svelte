@@ -17,7 +17,7 @@
     threshold = 0.2,
     children,
   }: {
-    /** The manifest entry's id (src/lib/figures.ts). The figure arms site each entry by it. */
+    /** Names the figure to the tests that read it. */
     id: string;
     label: string;
     loop?: number;
@@ -35,8 +35,8 @@
 
   // The cycle position, 0 to 1, published as a custom property on the figure element. Every
   // figure's motion is a CSS function of this one number, which is what lets a figure be read
-  // at an arbitrary point of its cycle: the variance arm sets `--phase` on the element and the
-  // rendered state follows. Under reduced motion it is written once, at 1 — the fully drawn
+  // at an arbitrary point of its cycle: a test sets `--phase` on the element and the rendered
+  // state follows. Under reduced motion it is written once, at 1 — the fully drawn
   // resting state — and never again, so nothing overwrites a driven read.
   const phase = $derived(elapsed / loop);
 
@@ -50,9 +50,10 @@
       raf = requestAnimationFrame(tick);
     };
     const io = new IntersectionObserver(
-      ([entry]) => {
+      (entries) => {
         cancelAnimationFrame(raf);
-        if (entry.isIntersecting) {
+        // A busy page can deliver several crossings at once; only the last is where it is now.
+        if (entries.at(-1)!.isIntersecting) {
           last = 0;
           raf = requestAnimationFrame(tick);
         }

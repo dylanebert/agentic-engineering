@@ -27,6 +27,7 @@ test("hero installs one camera and cube and switches ASCII silhouette with treat
     cycle.phase = phase;
     world.step(0);
     expect(cycle.treatment).toBe(treatment);
+    expect(cycle.veil).toBe(0);
     expect(world.has(camera, Ascii)).toBe(treatment === "agentic");
   }
   cycle.phase = 0.075;
